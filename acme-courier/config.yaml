@@ -1,5 +1,5 @@
 name: ACME Courier
-version: 1.2.1
+version: 1.3.0
 slug: acme-courier
 description: Obtain Let's Encrypt certificates through Namecheap DNS and deploy them locally or over SSH
 arch:
@@ -47,7 +47,7 @@ schema:
         - str
       force_renew: "bool?"
       reuse_key: "bool?"
-      key_type: "list(rsa|ecdsa)?"
+      key_type: "list(rsa|ecdsa|rsa2048|rsa3072|rsa4096|ec256|ec384)?"
       deploy:
         - path: str
           identity_file: "str?"

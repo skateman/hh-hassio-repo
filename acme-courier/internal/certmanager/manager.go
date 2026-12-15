@@ -176,7 +176,13 @@ func (m *Manager) reconcileCertificate(
 	files, leaf, loadErr := m.loadCertificate(certificate.Name)
 	renew := certificate.ForceRenew || loadErr != nil
 	if loadErr == nil {
-		renew = renew || shouldRenew(leaf, certificate.Domains, cfg.ACME.RenewBeforeDays, m.now())
+		renew = renew || shouldRenew(
+			leaf,
+			certificate.Domains,
+			certificate.KeyType,
+			cfg.ACME.RenewBeforeDays,
+			m.now(),
+		)
 	}
 
 	if renew {
@@ -425,15 +431,26 @@ func (m *Manager) certificateKey(certificate config.Certificate) (crypto.Signer,
 			if err != nil {
 				return nil, nil, fmt.Errorf("parse reusable certificate key: %w", err)
 			}
-			return key, raw, nil
+			if keyMatches(key.Public(), certificate.KeyType) {
+				return key, raw, nil
+			}
+			m.logger.Info(
+				"reusable certificate key does not match key_type; generating a new key",
+				"name", certificate.Name,
+				"key_type", certificate.KeyType,
+			)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, nil, fmt.Errorf("read reusable certificate key: %w", err)
 		}
 	}
 
 	switch certificate.KeyType {
-	case "ecdsa":
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	case config.KeyTypeEC256, config.KeyTypeEC384:
+		curve := elliptic.P256()
+		if certificate.KeyType == config.KeyTypeEC384 {
+			curve = elliptic.P384()
+		}
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate ECDSA certificate key: %w", err)
 		}
@@ -442,8 +459,13 @@ func (m *Manager) certificateKey(certificate config.Certificate) (crypto.Signer,
 			return nil, nil, fmt.Errorf("encode ECDSA certificate key: %w", err)
 		}
 		return key, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), nil
-	default:
-		key, err := rsa.GenerateKey(rand.Reader, 2048)
+	case config.KeyTypeRSA2048, config.KeyTypeRSA3072, config.KeyTypeRSA4096:
+		bits := map[string]int{
+			config.KeyTypeRSA2048: 2048,
+			config.KeyTypeRSA3072: 3072,
+			config.KeyTypeRSA4096: 4096,
+		}[certificate.KeyType]
+		key, err := rsa.GenerateKey(rand.Reader, bits)
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate RSA certificate key: %w", err)
 		}
@@ -451,7 +473,33 @@ func (m *Manager) certificateKey(certificate config.Certificate) (crypto.Signer,
 			Type:  "RSA PRIVATE KEY",
 			Bytes: x509.MarshalPKCS1PrivateKey(key),
 		}), nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported key type %q", certificate.KeyType)
 	}
+}
+
+// keyMatches reports whether a public key has the algorithm and size or curve
+// requested by a normalized config key type.
+func keyMatches(public crypto.PublicKey, keyType string) bool {
+	switch key := public.(type) {
+	case *rsa.PublicKey:
+		switch keyType {
+		case config.KeyTypeRSA2048:
+			return key.N.BitLen() == 2048
+		case config.KeyTypeRSA3072:
+			return key.N.BitLen() == 3072
+		case config.KeyTypeRSA4096:
+			return key.N.BitLen() == 4096
+		}
+	case *ecdsa.PublicKey:
+		switch keyType {
+		case config.KeyTypeEC256:
+			return key.Curve == elliptic.P256()
+		case config.KeyTypeEC384:
+			return key.Curve == elliptic.P384()
+		}
+	}
+	return false
 }
 
 func (m *Manager) loadCertificate(name string) (map[string][]byte, *x509.Certificate, error) {
@@ -783,10 +831,14 @@ func validateCertificateFiles(files map[string][]byte, expectedDomains []string)
 func shouldRenew(
 	certificate *x509.Certificate,
 	expectedDomains []string,
+	keyType string,
 	renewBeforeDays int,
 	now time.Time,
 ) bool {
 	if !sameDomains(certificate.DNSNames, expectedDomains) {
+		return true
+	}
+	if !keyMatches(certificate.PublicKey, keyType) {
 		return true
 	}
 	return !certificate.NotAfter.After(now.Add(time.Duration(renewBeforeDays) * 24 * time.Hour))

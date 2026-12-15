@@ -20,9 +20,28 @@ const (
 	DefaultRenewBeforeDays = 30
 	DefaultTTL             = 120
 	DefaultRenewJitter     = 30 * time.Minute
+
+	KeyTypeRSA2048 = "rsa2048"
+	KeyTypeRSA3072 = "rsa3072"
+	KeyTypeRSA4096 = "rsa4096"
+	KeyTypeEC256   = "ec256"
+	KeyTypeEC384   = "ec384"
+	DefaultKeyType = KeyTypeRSA2048
 )
 
 var (
+	keyTypes = map[string]struct{}{
+		KeyTypeRSA2048: {},
+		KeyTypeRSA3072: {},
+		KeyTypeRSA4096: {},
+		KeyTypeEC256:   {},
+		KeyTypeEC384:   {},
+	}
+	keyTypeAliases = map[string]string{
+		"rsa":   KeyTypeRSA2048,
+		"ecdsa": KeyTypeEC256,
+	}
+
 	allowedFiles = map[string]struct{}{
 		"cert.pem":      {},
 		"chain.pem":     {},
@@ -152,7 +171,10 @@ func (c *Config) applyDefaults() {
 			certificate.Name = strings.TrimPrefix(certificate.Domains[0], "*.")
 		}
 		if certificate.KeyType == "" {
-			certificate.KeyType = "rsa"
+			certificate.KeyType = DefaultKeyType
+		}
+		if canonical, ok := keyTypeAliases[certificate.KeyType]; ok {
+			certificate.KeyType = canonical
 		}
 		for j := range certificate.Deploy {
 			if certificate.Deploy[j].Port == 0 && certificate.Deploy[j].IsRemote() {
@@ -218,8 +240,11 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("%s.domains[%d] is invalid", prefix, j)
 			}
 		}
-		if certificate.KeyType != "rsa" && certificate.KeyType != "ecdsa" {
-			return fmt.Errorf("%s.key_type must be rsa or ecdsa", prefix)
+		if _, ok := keyTypes[certificate.KeyType]; !ok {
+			return fmt.Errorf(
+				"%s.key_type must be one of rsa2048, rsa3072, rsa4096, ec256, ec384 (or the aliases rsa, ecdsa)",
+				prefix,
+			)
 		}
 		restartApps := make(map[string]struct{}, len(certificate.RestartApps))
 		for j, slug := range certificate.RestartApps {

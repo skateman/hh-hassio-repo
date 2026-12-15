@@ -37,7 +37,7 @@ certificates:
       - "*.home.example.com"
     force_renew: false
     reuse_key: false
-    key_type: rsa
+    key_type: rsa2048
     deploy:
       - path: /ssl
         files:
@@ -63,9 +63,8 @@ address through the same Namecheap proxy. Set it explicitly when the proxy
 expects a fixed Namecheap-whitelisted value such as `127.0.0.1`.
 
 The cron expression uses the standard five-field format:
-`minute hour day-of-month month day-of-week`. It is evaluated in the
-container's local timezone, which is UTC unless the container environment
-explicitly overrides it.
+`minute hour day-of-month month day-of-week`. It is evaluated in Home
+Assistant's configured timezone, which Supervisor passes to the container.
 
 `renew_jitter` adds a random delay after each scheduled run. Its default is
 30 minutes; set it to `0s` to disable it. The delay reduces simultaneous
@@ -74,6 +73,27 @@ domain.
 
 Set `staging: true` under `acme` while testing. A custom ACME directory can
 instead be supplied with `directory_url`.
+
+## Certificate keys
+
+`key_type` selects the certificate's private key:
+
+| Value     | Key            |
+| --------- | -------------- |
+| `rsa2048` | RSA 2048-bit (default) |
+| `rsa3072` | RSA 3072-bit   |
+| `rsa4096` | RSA 4096-bit   |
+| `ec256`   | ECDSA P-256    |
+| `ec384`   | ECDSA P-384    |
+
+`rsa` and `ecdsa` remain accepted as aliases for `rsa2048` and `ec256`. Let's
+Encrypt recommends `ec384` for ECDSA certificates. Very old or embedded clients
+that cannot use ECDSA need an RSA key.
+
+Changing `key_type` takes effect at the next reconciliation: when the current
+certificate's key does not match, ACME Courier issues a new certificate
+immediately instead of waiting for the renewal window. With `reuse_key: true`,
+the stored key is reused only while it matches `key_type`.
 
 ## Concurrent Namecheap challenges
 
@@ -188,7 +208,7 @@ certificates:
       - "*.home.example.com"
     force_renew: false
     reuse_key: false
-    key_type: rsa
+    key_type: rsa2048
     deploy:
       - path: /ssl
       - path: homeassistant@10.0.0.2:/etc/ssl/homeassistant/
