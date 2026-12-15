@@ -26,6 +26,7 @@ RUN apk add --no-cache ca-certificates openssh-client
 
 COPY --from=builder /out/acme-courier /usr/bin/acme-courier
 
-CMD [ "/usr/bin/acme-courier" ]
+# s6-overlay clears the container environment; restore SUPERVISOR_TOKEN.
+CMD [ "/usr/bin/with-contenv", "/usr/bin/acme-courier" ]
 
 LABEL io.hass.type="addon"
