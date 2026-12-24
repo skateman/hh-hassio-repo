@@ -1,0 +1,39 @@
+#include <tunables/global>
+
+profile azure-multilingual-tts flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  #include <abstractions/nameservice>
+
+  file,
+  network inet stream,
+  network inet dgram,
+  network inet6 stream,
+  network inet6 dgram,
+  signal,
+
+  /init ix,
+  /bin/** ix,
+  /usr/bin/** ix,
+  /run/{s6,s6-rc*,service}/** ix,
+  /package/** ix,
+  /command/** ix,
+  /etc/services.d/** rwix,
+  /etc/cont-init.d/** rwix,
+  /etc/cont-finish.d/** rwix,
+  /run/{,**} rwk,
+  /dev/tty rw,
+
+  /usr/bin/azure-multilingual-tts rix,
+
+  /data/** r,
+  /etc/hosts r,
+  /etc/resolv.conf r,
+  /etc/passwd r,
+  /etc/group r,
+  /etc/ssl/** r,
+  /usr/share/ca-certificates/** r,
+  /proc/** r,
+  /dev/null rw,
+  /dev/urandom r,
+  /tmp/** rwk,
+}

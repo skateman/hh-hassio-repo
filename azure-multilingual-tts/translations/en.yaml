@@ -1,0 +1,25 @@
+configuration:
+  azure_key:
+    name: Azure Speech key
+    description: Key of an Azure AI Speech resource.
+  azure_region:
+    name: Azure region
+    description: Region of the Speech resource, for example westeurope.
+  language:
+    name: Language
+    description: >-
+      Language of the replies as a locale, for example hu-HU. Home Assistant
+      offers the voice for this language.
+  voice:
+    name: Voice
+    description: >-
+      Azure voice name. A Multilingual voice can speak any of its supported
+      languages; other voices only speak their own.
+  rate:
+    name: Speaking rate
+    description: For example +10%, -5% or 1.1. Use 0 for the voice's own pace.
+  debug_logging:
+    name: Debug logging
+    description: Log every synthesized sentence.
+network:
+  10200/tcp: Wyoming protocol
