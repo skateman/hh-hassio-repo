@@ -28,37 +28,77 @@ type Synthesizer interface {
 
 type Server struct {
 	Synth   Synthesizer
-	Voice   string
+	Voice   string // default voice, used when Home Assistant asks for none
 	Content string // language of the replies, e.g. "hu-HU"
 	Rate    string
 	Version string
 	Log     *slog.Logger
 
-	// languages the voice can speak, once Azure has told us; until then any
-	// well-formed inline language is tried.
-	languages atomic.Pointer[[]string]
+	// voices offered to Home Assistant, once Azure has listed them; until
+	// then only the default voice is offered and any well-formed inline
+	// language is tried.
+	voices atomic.Pointer[catalog]
 }
 
-// SetVoiceLanguages records the locales the voice can speak, so inline <lang>
-// tags for anything else are ignored instead of failing the request.
-func (s *Server) SetVoiceLanguages(locales []string) {
-	s.languages.Store(&locales)
+// Voice is one voice the server can speak with.
+type Voice struct {
+	Name        string
+	Description string
+	Locales     []string // languages the voice speaks
+	// Hidden voices are not offered to Home Assistant, but still speak
+	// requests that name them or ask for no voice.
+	Hidden bool
 }
 
-func (s *Server) resolve(lang string) (string, bool) {
-	if strings.EqualFold(lang, s.Content) {
-		return "", true
+type catalog struct {
+	list   []Voice
+	byName map[string]Voice
+}
+
+// SetVoices sets the voices offered to Home Assistant. Their locales decide
+// which inline <lang> tags are honoured; tags for anything else are ignored
+// instead of failing the request.
+func (s *Server) SetVoices(voices []Voice) {
+	c := &catalog{list: voices, byName: make(map[string]Voice, len(voices))}
+	for _, v := range voices {
+		c.byName[v.Name] = v
 	}
-	known := s.languages.Load()
-	if known == nil {
-		return lang, true
+	s.voices.Store(c)
+}
+
+func (s *Server) resolver(voice string) ssml.Resolver {
+	var known []string
+	if c := s.voices.Load(); c != nil {
+		known = c.byName[voice].Locales
 	}
-	for _, l := range *known {
-		if strings.EqualFold(l, lang) {
-			return l, true
+	return func(lang string) (string, bool) {
+		if strings.EqualFold(lang, s.Content) {
+			return "", true
+		}
+		if known == nil {
+			return lang, true
+		}
+		for _, l := range known {
+			if strings.EqualFold(l, lang) {
+				return l, true
+			}
+		}
+		return "", false
+	}
+}
+
+// pickVoice returns the requested voice if it is on offer, else the default.
+func (s *Server) pickVoice(requested string) string {
+	if requested == "" || requested == s.Voice {
+		return s.Voice
+	}
+	if c := s.voices.Load(); c != nil {
+		if _, ok := c.byName[requested]; ok {
+			return requested
 		}
 	}
-	return "", false
+	s.Log.Warn("unknown voice requested, using the default", "requested", requested, "default", s.Voice)
+	return s.Voice
 }
 
 // Serve accepts connections until ctx is cancelled.
@@ -172,7 +212,7 @@ func (s *session) handle(ctx context.Context, ev *wyoming.Event) error {
 // anything to say is skipped unless always is set, as a one-shot request must
 // still be answered with an (empty) audio stream.
 func (s *session) speak(ctx context.Context, text, voice string, always bool) error {
-	segs := ssml.Parse(ssml.Clean(text), s.resolve)
+	segs := ssml.Parse(ssml.Clean(text), s.resolver(voice))
 	if strings.TrimSpace(ssml.Plain(segs)) == "" {
 		if !always {
 			return nil
@@ -221,26 +261,34 @@ func (s *session) synthesize(ctx context.Context, segs []ssml.Segment, voice str
 	return err
 }
 
-func (s *session) pickVoice(requested string) string {
-	if requested != "" && requested != s.Voice {
-		s.Log.Debug("unknown voice requested, using default", "requested", requested)
-	}
-	return s.Voice
-}
-
 func (s *session) info() map[string]any {
 	attribution := map[string]any{
 		"name": "Microsoft Azure AI Speech",
 		"url":  "https://learn.microsoft.com/azure/ai-services/speech-service/",
 	}
-	voice := map[string]any{
-		"name":        s.Voice,
-		"attribution": attribution,
-		"installed":   true,
-		"description": "Azure neural voice speaking " + s.Content,
-		"version":     nil,
-		"languages":   []string{languageCode(s.Content)},
-		"speakers":    nil,
+	var offered []Voice
+	if c := s.voices.Load(); c != nil {
+		for _, v := range c.list {
+			if !v.Hidden {
+				offered = append(offered, v)
+			}
+		}
+	}
+	if len(offered) == 0 {
+		offered = []Voice{{Name: s.Voice, Description: s.Voice}}
+	}
+	languages := []string{languageCode(s.Content)}
+	voices := make([]any, 0, len(offered))
+	for _, v := range offered {
+		voices = append(voices, map[string]any{
+			"name":        v.Name,
+			"attribution": attribution,
+			"installed":   true,
+			"description": v.Description,
+			"version":     nil,
+			"languages":   languages,
+			"speakers":    nil,
+		})
 	}
 	program := map[string]any{
 		"name":                          "azure-multilingual-tts",
@@ -248,7 +296,7 @@ func (s *session) info() map[string]any {
 		"installed":                     true,
 		"description":                   "Azure multilingual voices in any supported language",
 		"version":                       s.Version,
-		"voices":                        []any{voice},
+		"voices":                        voices,
 		"supports_synthesize_streaming": true,
 	}
 	empty := []any{}

@@ -90,20 +90,24 @@ func TestSynthesizeRejectsEmptyAudio(t *testing.T) {
 	}
 }
 
-func TestVoiceLocales(t *testing.T) {
+func TestVoices(t *testing.T) {
 	c, srv := newTestClient(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[
-			{"ShortName":"hu-HU-NoemiNeural","Locale":"hu-HU"},
-			{"ShortName":"en-US-EmmaMultilingualNeural","Locale":"en-US","SecondaryLocaleList":["hu-HU","sk-SK"]}
+			{"ShortName":"hu-HU-NoemiNeural","DisplayName":"Noemi","Gender":"Female","Status":"GA","Locale":"hu-HU"},
+			{"ShortName":"en-US-EmmaMultilingualNeural","DisplayName":"Emma Multilingual","Gender":"Female","Status":"GA","Locale":"en-US","SecondaryLocaleList":["hu-HU","sk-SK"]}
 		]`))
 	})
 	defer srv.Close()
 
-	got, err := c.VoiceLocales(context.Background(), "en-US-EmmaMultilingualNeural")
-	if err != nil || strings.Join(got, ",") != "en-US,hu-HU,sk-SK" {
+	got, err := c.Voices(context.Background())
+	if err != nil || len(got) != 2 {
 		t.Fatalf("got %v, %v", got, err)
 	}
-	if got, err := c.VoiceLocales(context.Background(), "xx-XX-Missing"); got != nil || err != nil {
-		t.Fatalf("missing voice: got %v, %v", got, err)
+	if v := got[1]; v.Name != "en-US-EmmaMultilingualNeural" || v.DisplayName != "Emma Multilingual" ||
+		strings.Join(v.Locales, ",") != "en-US,hu-HU,sk-SK" {
+		t.Fatalf("got %+v", v)
+	}
+	if strings.Join(got[0].Locales, ",") != "hu-HU" {
+		t.Fatalf("got %+v", got[0])
 	}
 }

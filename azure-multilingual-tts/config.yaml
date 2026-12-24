@@ -1,5 +1,5 @@
 name: Azure Multilingual TTS
-version: 0.1.0
+version: 0.2.0
 slug: azure-multilingual-tts
 description: Speak Assist replies in any language through Azure multilingual neural voices
 arch:

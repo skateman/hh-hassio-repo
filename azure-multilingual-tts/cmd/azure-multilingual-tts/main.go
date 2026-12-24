@@ -76,8 +76,8 @@ func run(uri, configPath string) error {
 		Log:     log,
 	}
 	go func() {
-		if locales := checkVoice(ctx, log, client, cfg.Voice, cfg.Language); locales != nil {
-			srv.SetVoiceLanguages(locales)
+		if voices := loadVoices(ctx, log, client, cfg.Voice, cfg.Language); voices != nil {
+			srv.SetVoices(voices)
 		}
 	}()
 	return srv.Serve(ctx, ln)
@@ -91,24 +91,69 @@ func listenAddr(uri string) (string, error) {
 	return u.Host, nil
 }
 
-// checkVoice validates the configuration against Azure and returns the
-// languages the voice speaks, or nil if they could not be determined.
-func checkVoice(ctx context.Context, log *slog.Logger, client *azure.Client, voice, language string) []string {
+// loadVoices validates the configuration against Azure and returns the voices
+// to offer: every generally available multilingual voice that speaks the
+// language. The configured default is included too, hidden from Home
+// Assistant unless it is one of those. It returns nil if Azure could not be
+// asked.
+func loadVoices(ctx context.Context, log *slog.Logger, client *azure.Client, voice, language string) []server.Voice {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	locales, err := client.VoiceLocales(ctx, voice)
-	switch {
-	case err != nil:
+	all, err := client.Voices(ctx)
+	if err != nil {
 		log.Error("cannot reach Azure Speech; check azure_key and azure_region", "error", err)
-	case locales == nil:
-		log.Error("voice is not available in this region", "voice", voice)
-	case !slices.ContainsFunc(locales, func(l string) bool { return strings.EqualFold(l, language) }):
-		log.Error("voice does not speak the configured language; choose a Multilingual voice",
-			"voice", voice, "language", language, "voice_language", locales[0])
-	default:
-		log.Info("Azure Speech ready", "voice", voice, "language", language)
+		return nil
 	}
-	return locales
+	offered := offeredVoices(all, voice, language)
+
+	i := slices.IndexFunc(all, func(v azure.Voice) bool { return v.Name == voice })
+	switch {
+	case i < 0:
+		log.Error("voice is not available in this region", "voice", voice)
+	case !speaks(all[i], language):
+		log.Error("voice does not speak the configured language; choose a Multilingual voice",
+			"voice", voice, "language", language, "voice_language", all[i].Locales[0])
+	default:
+		listed := 0
+		for _, v := range offered {
+			if !v.Hidden {
+				listed++
+			}
+		}
+		log.Info("Azure Speech ready", "voice", voice, "language", language, "voices", listed)
+	}
+	return offered
+}
+
+func offeredVoices(all []azure.Voice, voice, language string) []server.Voice {
+	var offered []server.Voice
+	for _, v := range all {
+		multilingual := strings.HasSuffix(v.Name, "MultilingualNeural")
+		listed := multilingual && speaks(v, language) && strings.EqualFold(v.Status, "GA")
+		if !listed && v.Name != voice {
+			continue
+		}
+		offered = append(offered, server.Voice{Name: v.Name, Description: describe(v), Locales: v.Locales, Hidden: !listed})
+	}
+	return offered
+}
+
+func speaks(v azure.Voice, language string) bool {
+	return slices.ContainsFunc(v.Locales, func(l string) bool { return strings.EqualFold(l, language) })
+}
+
+// describe names a voice for Home Assistant's voice picker, e.g.
+// "Emma Multilingual (en-US, female)".
+func describe(v azure.Voice) string {
+	name := v.DisplayName
+	if name == "" {
+		name = v.Name
+	}
+	details := []string{v.Locales[0]}
+	if v.Gender != "" {
+		details = append(details, strings.ToLower(v.Gender))
+	}
+	return fmt.Sprintf("%s (%s)", name, strings.Join(details, ", "))
 }
 
 func announce(ctx context.Context, log *slog.Logger, token string, addr net.Addr) {

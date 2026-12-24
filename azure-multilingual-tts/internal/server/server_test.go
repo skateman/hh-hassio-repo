@@ -66,7 +66,10 @@ func exchangeWith(t *testing.T, synth *fakeSynth, locales []string, events ...wy
 		Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if locales != nil {
-		srv.SetVoiceLanguages(locales)
+		srv.SetVoices([]Voice{
+			{Name: "en-US-EmmaMultilingualNeural", Description: "Emma", Locales: locales},
+			{Name: "hu-HU-NoemiNeural", Description: "Noemi", Locales: []string{"hu-HU"}},
+		})
 	}
 	done := make(chan struct{})
 	go func() {
@@ -108,8 +111,121 @@ func TestDescribe(t *testing.T) {
 	}
 	tts := got[0].Data["tts"].([]any)[0].(map[string]any)
 	voice := tts["voices"].([]any)[0].(map[string]any)
-	if tts["supports_synthesize_streaming"] != true || voice["languages"].([]any)[0] != "hu_HU" {
+	if tts["supports_synthesize_streaming"] != true || voice["languages"].([]any)[0] != "hu_HU" ||
+		voice["name"] != "en-US-EmmaMultilingualNeural" {
 		t.Fatalf("unexpected info: %v", tts)
+	}
+}
+
+func TestDescribeOffersVoiceCatalog(t *testing.T) {
+	_, got := exchangeWith(t, &fakeSynth{}, []string{"en-US", "hu-HU"}, wyoming.Event{Type: "describe"})
+	var names []string
+	for _, v := range got[0].Data["tts"].([]any)[0].(map[string]any)["voices"].([]any) {
+		v := v.(map[string]any)
+		names = append(names, v["name"].(string)+"="+v["description"].(string)+"/"+v["languages"].([]any)[0].(string))
+	}
+	if want := []string{"en-US-EmmaMultilingualNeural=Emma/hu_HU", "hu-HU-NoemiNeural=Noemi/hu_HU"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("got %v, want %v", names, want)
+	}
+}
+
+func TestRequestedVoice(t *testing.T) {
+	for requested, want := range map[string]string{
+		"hu-HU-NoemiNeural":  "hu-HU-NoemiNeural",
+		"":                   "en-US-EmmaMultilingualNeural",
+		"xx-XX-UnknownVoice": "en-US-EmmaMultilingualNeural",
+	} {
+		synth := &fakeSynth{}
+		data := map[string]any{"text": "Szia!"}
+		if requested != "" {
+			data["voice"] = map[string]any{"name": requested}
+		}
+		exchangeWith(t, synth, []string{"en-US", "hu-HU"}, wyoming.Event{Type: "synthesize", Data: data})
+		if len(synth.docs) != 1 || !strings.Contains(synth.docs[0], `<voice name="`+want+`">`) {
+			t.Errorf("requested %q: got %q", requested, synth.docs)
+		}
+	}
+}
+
+func TestStreamingRequestedVoice(t *testing.T) {
+	synth := &fakeSynth{}
+	exchangeWith(t, synth, []string{"en-US", "hu-HU"},
+		wyoming.Event{Type: "synthesize-start", Data: map[string]any{"voice": map[string]any{"name": "hu-HU-NoemiNeural"}}},
+		wyoming.Event{Type: "synthesize-chunk", Data: map[string]any{"text": "Szia! Minden rendben."}},
+		wyoming.Event{Type: "synthesize-stop"})
+	if len(synth.docs) != 2 {
+		t.Fatalf("got %q", synth.docs)
+	}
+	for _, doc := range synth.docs {
+		if !strings.Contains(doc, `<voice name="hu-HU-NoemiNeural">`) {
+			t.Fatalf("got %q", doc)
+		}
+	}
+}
+
+func TestInlineLanguageFollowsRequestedVoice(t *testing.T) {
+	synth := &fakeSynth{}
+	exchangeWith(t, synth, []string{"en-US", "hu-HU", "sk-SK"},
+		wyoming.Event{Type: "synthesize", Data: map[string]any{
+			"text":  `A <lang xml:lang="sk-SK">Michalovce</lang> állomás.`,
+			"voice": map[string]any{"name": "hu-HU-NoemiNeural"},
+		}})
+	if len(synth.docs) != 1 || strings.Contains(synth.docs[0], "sk-SK") {
+		t.Fatalf("Noemi speaks no Slovak, got %q", synth.docs)
+	}
+}
+
+func TestHiddenDefaultVoice(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	synth := &fakeSynth{}
+	srv := &Server{
+		Synth: synth, Voice: "hu-HU-NoemiNeural", Content: "hu-HU",
+		Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	srv.SetVoices([]Voice{
+		{Name: "en-US-EmmaMultilingualNeural", Description: "Emma", Locales: []string{"en-US", "hu-HU", "sk-SK"}},
+		{Name: "hu-HU-NoemiNeural", Description: "Noemi", Locales: []string{"hu-HU"}, Hidden: true},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go srv.Serve(ctx, ln)
+
+	ask := func(ev wyoming.Event, until string) []*wyoming.Event {
+		conn, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := wyoming.Write(conn, ev); err != nil {
+			t.Fatal(err)
+		}
+		var got []*wyoming.Event
+		r := bufio.NewReader(conn)
+		for {
+			e, err := wyoming.Read(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, e)
+			if e.Type == until {
+				return got
+			}
+		}
+	}
+
+	info := ask(wyoming.Event{Type: "describe"}, "info")[0]
+	voices := info.Data["tts"].([]any)[0].(map[string]any)["voices"].([]any)
+	if len(voices) != 1 || voices[0].(map[string]any)["name"] != "en-US-EmmaMultilingualNeural" {
+		t.Fatalf("hidden default advertised: %v", voices)
+	}
+
+	ask(wyoming.Event{Type: "synthesize", Data: map[string]any{"text": `A <lang xml:lang="sk-SK">Michalovce</lang> állomás.`}}, "audio-stop")
+	if len(synth.docs) != 1 || !strings.Contains(synth.docs[0], `<voice name="hu-HU-NoemiNeural">`) || strings.Contains(synth.docs[0], "sk-SK") {
+		t.Fatalf("got %q", synth.docs)
 	}
 }
 

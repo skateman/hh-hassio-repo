@@ -9,12 +9,12 @@ configuration:
     name: Language
     description: >-
       Language of the replies as a locale, for example hu-HU. Home Assistant
-      offers the voice for this language.
+      offers the voices for this language.
   voice:
-    name: Voice
+    name: Default voice
     description: >-
-      Azure voice name. A Multilingual voice can speak any of its supported
-      languages; other voices only speak their own.
+      Azure voice used when Home Assistant asks for none. Home Assistant can
+      pick any voice that speaks the language.
   rate:
     name: Speaking rate
     description: For example +10%, -5% or 1.1. Use 0 for the voice's own pace.

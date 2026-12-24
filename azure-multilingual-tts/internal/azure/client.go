@@ -97,11 +97,20 @@ func (c *Client) Synthesize(ctx context.Context, ssml string, emit func([]byte) 
 	return fmt.Errorf("azure speech failed after %d attempt(s): %w", attempts, last)
 }
 
-// VoiceLocales returns the languages voice can speak in this region: its
-// primary locale first, then any secondary ones of a multilingual voice. It
-// returns nil if the region does not offer the voice. Calling it at startup
-// also validates the key and warms the connection used by the first reply.
-func (c *Client) VoiceLocales(ctx context.Context, voice string) ([]string, error) {
+// Voice describes one voice the region offers.
+type Voice struct {
+	Name        string // e.g. "en-US-EmmaMultilingualNeural"
+	DisplayName string // e.g. "Emma Multilingual"
+	Gender      string
+	Status      string // "GA" or "Preview"
+	// Locales the voice speaks: its own first, then any secondary ones of a
+	// multilingual voice.
+	Locales []string
+}
+
+// Voices lists the voices of the region. Calling it at startup also validates
+// the key and warms the connection used by the first reply.
+func (c *Client) Voices(ctx context.Context) ([]Voice, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+"/cognitiveservices/voices/list", nil)
 	if err != nil {
 		return nil, err
@@ -115,20 +124,28 @@ func (c *Client) VoiceLocales(ctx context.Context, voice string) ([]string, erro
 		return nil, readHTTPError(resp)
 	}
 	defer resp.Body.Close()
-	var voices []struct {
+	var list []struct {
 		ShortName           string   `json:"ShortName"`
+		DisplayName         string   `json:"DisplayName"`
+		Gender              string   `json:"Gender"`
+		Status              string   `json:"Status"`
 		Locale              string   `json:"Locale"`
 		SecondaryLocaleList []string `json:"SecondaryLocaleList"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&voices); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
 		return nil, fmt.Errorf("decode voice list: %w", err)
 	}
-	for _, v := range voices {
-		if v.ShortName == voice {
-			return append([]string{v.Locale}, v.SecondaryLocaleList...), nil
-		}
+	voices := make([]Voice, 0, len(list))
+	for _, v := range list {
+		voices = append(voices, Voice{
+			Name:        v.ShortName,
+			DisplayName: v.DisplayName,
+			Gender:      v.Gender,
+			Status:      v.Status,
+			Locales:     append([]string{v.Locale}, v.SecondaryLocaleList...),
+		})
 	}
-	return nil, nil
+	return voices, nil
 }
 
 func (c *Client) post(ctx context.Context, ssml string) (*http.Response, error) {

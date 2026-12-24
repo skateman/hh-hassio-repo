@@ -28,7 +28,8 @@ does not depend on it.
 3. Home Assistant discovers the service: accept it under
    **Settings → Devices & services**.
 4. In **Settings → Voice assistants**, choose *azure-multilingual-tts* as the
-   text-to-speech engine of an assistant in the configured language.
+   text-to-speech engine of an assistant in the configured language, then pick
+   its voice.
 
 ## Options
 
@@ -37,13 +38,31 @@ does not depend on it.
 | `azure_key` | — | Speech resource key |
 | `azure_region` | `westeurope` | Speech resource region |
 | `language` | `hu-HU` | language of the replies |
-| `voice` | `en-US-EmmaMultilingualNeural` | any Azure voice that speaks `language` |
+| `voice` | `en-US-EmmaMultilingualNeural` | voice used when Home Assistant asks for none |
 | `rate` | `+10%` | `0` for the voice's own pace |
 | `debug_logging` | `false` | log every synthesized sentence |
 
-At startup the add-on checks that the voice exists in the region and speaks the
-configured language, and logs an error if not. A voice whose own language is
-`language`, such as `hu-HU-NoemiNeural`, also works; its text is not wrapped.
+## Voices
+
+At startup the add-on asks Azure for the region's voices and offers Home
+Assistant every generally available *Multilingual* voice that speaks
+`language`. Pick one in the assistant's text-to-speech settings or in the
+media browser. For Hungarian that is over fifty voices, such as *Emma
+Multilingual (en-US, female)*; all but Jenny and Ryan also speak Slovak for
+inline `<lang>` tags.
+
+Other voices, such as Dragon HD voices or the language's own *hu-HU-NoemiNeural*,
+can still be set as the `voice` option; they are used but not listed. A voice
+whose own language is `language` speaks only that language, so foreign names
+stay in it.
+
+The `voice` option is used by requests without a voice, such as those from
+assistants set up before the list existed. The add-on logs an error at startup
+if that voice is missing from the region or does not speak `language`.
+
+Home Assistant caches spoken replies by text, language and voice, so changing
+the `voice` option alone may keep replaying earlier audio; choosing a voice in
+Home Assistant does not.
 
 ## Foreign names in replies
 
